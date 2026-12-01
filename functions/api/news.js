@@ -1,7 +1,7 @@
 // Cloudflare Pages Function: same-origin Steam news proxy.
 const APP = 2764750;
 const NEWS = 'https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/';
-const EVENTS = 'https://store.steampowered.com/events/ajaxgetpartnereventspageable/';
+const EVENTS = 'https://store.steampowered.com/news/app/2764750/?l=english';
 
 function category(title, type) {
     if (/patch notes|hotfix|bug fixes/i.test(title) || type === 12) return 'Patch Notes';
@@ -16,28 +16,40 @@ async function getJSON(url) {
     return response.json();
 }
 
+// Decode the HTML attribute once, then parse its nested JSON.
+function extractEvents(html) {
+    const match = html.match(/\bdata-initialEvents\s*=\s*"([^"]*)"/i);
+    if (!match) throw new Error('Steam initial event data not found');
+    const entities = { quot: '"', amp: '&', lt: '<', gt: '>', apos: "'" };
+    const decoded = match[1].replace(/&(#x[0-9a-f]+|#\d+|quot|amp|lt|gt|apos);/gi, (all, key) => {
+        if (key[0] === '#') return String.fromCodePoint(key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1)));
+        return entities[key.toLowerCase()] || all;
+    });
+    const data = JSON.parse(decoded);
+    if (!Array.isArray(data.events)) throw new Error('Steam event list missing');
+    return data.events;
+}
+
 function enrich(event, posts) {
+    if (Number(event.appid) !== APP) return;
     const announcement = event.announcement_body || {};
-    const post = [announcement.gid, event.gid, event.news_post_gid].map(id => posts.get(String(id))).find(Boolean);
-    if (!post) return;
-    let meta = {};
-    try { meta = typeof event.jsondata === 'string' ? JSON.parse(event.jsondata) : event.jsondata || {}; } catch {}
-    const clan = String(event.clan_steamid || announcement.clanid || '');
-    const account = /^\d+$/.test(clan) ? String(BigInt(clan) & 0xffffffffn) : '44830744';
-    const artwork = meta.localized_capsule_image;
-    const hash = (Array.isArray(artwork) ? artwork.find(Boolean) : artwork) || meta.localized_title_image?.[0];
-    if (account && typeof hash === 'string' && /^[a-f0-9]+\.(jpg|jpeg|png|webp|gif)$/i.test(hash)) {
-        post.cover = `https://clan.fastly.steamstatic.com/images/${account}/${hash}`;
+    // The public news API uses different IDs. Match exact headline and post time.
+    const matches = [...posts.values()].filter(post =>
+        post.title === announcement.headline && Number(post.date) === Number(announcement.posttime));
+    if (matches.length !== 1) return;
+    const post = matches[0];
+    let meta;
+    try { meta = JSON.parse(event.jsondata || '{}'); } catch { return; }
+    const hash = meta?.localized_capsule_image?.find(Boolean) || meta?.localized_title_image?.find(Boolean);
+    if (typeof hash === 'string' && /^[a-f0-9]+\.(jpg|jpeg|png|webp|gif)$/i.test(hash)) {
+        post.cover = `https://clan.fastly.steamstatic.com/images/44830744/${hash}`;
     }
-    if (typeof announcement.body === 'string' && announcement.body.trim() && !post.body.includes('[img') && !post.body.includes('[video')) post.body = announcement.body;
-    post.clan = account;
     post.enriched = true;
-    post.category = category(post.title, event.event_type);
 }
 
 export async function onRequestGet({ request, waitUntil }) {
     const cache = caches.default;
-    const key = new Request(new URL('/api/news?revision=media4', request.url));
+    const key = new Request(new URL('/api/news?revision=media5', request.url));
     const cached = await cache.match(key);
     if (cached) return cached;
     try {
@@ -62,34 +74,16 @@ export async function onRequestGet({ request, waitUntil }) {
             if (!Number.isFinite(next) || next >= end) break;
             end = next;
         }
-        // Best-effort enrichment from Steam's undocumented event endpoint.
-        // Never let an unavailable event endpoint break the news feed.
-        try {
-            for (let offset = 0; offset < 500; offset += 50) {
-                const data = await getJSON(`${EVENTS}?appid=${APP}&clan_accountid=44830744&offset=${offset}&count=50&l=english&lang_list=0`);
-                const events = data.events;
-                if (!Array.isArray(events) || !events.length) break;
-                for (const event of events) enrich(event, posts);
-                if (events.length < 50) break;
-            }
-        } catch (error) { console.warn('Event enrichment unavailable', error.message); }
-        // Fetch missing artwork by announcement ID in batches, not event ID.
-        const missing = [...posts.values()].filter(post => !post.cover);
+        // Public Steam HTML supplies cover metadata. Keep the news API as the archive source.
         const diagnostics = [];
-        for (let i = 0; i < Math.min(missing.length, 1000); i += 40) {
-            const batch = missing.slice(i, i + 40);
-            const params = new URLSearchParams({
-                announcement_gids: batch.map(post => post.id).join(','),
-                lang_list: 'english'
-            });
-            try {
-                const data = await getJSON(`https://store.steampowered.com/events/ajaxgetbatchedpartnerevent/?${params}`);
-                const events = Array.isArray(data.events) ? data.events : [];
-                for (const event of events) enrich(event, posts);
-                diagnostics.push({ requested: batch.length, returned: events.length });
-            } catch (error) {
-                diagnostics.push({ requested: batch.length, error: error.message });
-            }
+        try {
+            const response = await fetch(EVENTS, { signal: AbortSignal.timeout(12000) });
+            if (!response.ok) throw new Error('Steam returned ' + response.status);
+            const events = extractEvents(await response.text());
+            for (const event of events) enrich(event, posts);
+            diagnostics.push({ source: 'news-html', returned: events.length });
+        } catch (error) {
+            diagnostics.push({ source: 'news-html', error: error.message });
         }
         const media = { enriched: [...posts.values()].filter(p => p.enriched).length, covers: [...posts.values()].filter(p => p.cover).length };
         const response = Response.json({ posts: [...posts.values()], complete, media, diagnostics }, { headers: { 'Cache-Control': 'public, max-age=600' } });
