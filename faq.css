@@ -1,0 +1,89 @@
+/* FAQ banner and active navigation */
+.nav a[aria-current="page"] {
+    color: var(--blue);
+}
+
+.faq-banner {
+    padding: clamp(55px, 9vw, 130px) 6vw;
+    text-align: center;
+    background: linear-gradient(#090d1290, #090d12),
+        url('assets/2764750_55.jpg') center/cover;
+}
+
+.faq-banner h1 {
+    font: 700 clamp(32px, 6vw, 76px)/1.15 OldNewspaperTypes, Georgia, serif;
+    margin: 16px 0;
+}
+
+/* Search controls */
+.faq-controls {
+    max-width: 820px;
+    margin: 0 auto;
+}
+
+.faq-controls label {
+    color: var(--muted);
+}
+
+.faq-search-row {
+    display: flex;
+    gap: 10px;
+    margin-top: 8px;
+}
+
+.faq-search-row input,
+.faq-search-row button {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid #347b9a;
+    padding: 10px 14px;
+}
+
+.faq-search-row input {
+    flex: 1;
+    min-width: 0;
+}
+
+.faq-search-row button {
+    cursor: pointer;
+}
+
+.faq-search-row button:hover {
+    color: var(--blue);
+    border-color: var(--blue);
+}
+
+#faq-status,
+#faq-empty {
+    color: var(--muted);
+}
+
+.faq [hidden] {
+    display: none !important;
+}
+
+/* Existing accordion styling is inherited from styles.css */
+.faq-list a {
+    color: var(--blue);
+}
+
+.faq summary:hover {
+    color: var(--blue);
+}
+
+/* Match the news page navigation at intermediate widths */
+@media (max-width: 1050px) and (min-width: 761px) {
+    .site-header {
+        padding-inline: 20px;
+    }
+
+    .nav {
+        gap: 12px;
+    }
+
+    .nav > a,
+    .dropdown-toggle {
+        font-size: 11px;
+    }
+}
