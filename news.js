@@ -21,7 +21,7 @@
     }
     function safeURL(value) {
         try {
-            const url = new URL(value.replace(/&amp;/g, '&').replace(/\{STEAM_CLAN_IMAGE\}/gi, 'https://clan.cloudflare.steamstatic.com/images'));
+            const url = new URL(value.replace(/&amp;/g, '&').replace(/\{STEAM_CLAN_(?:LOC_)?IMAGE\}/gi, 'https://clan.fastly.steamstatic.com/images'));
             return url.protocol === 'https:' ? url.href : null;
         } catch { return null; }
     }
@@ -44,6 +44,11 @@
     }
     // Parse a limited BBCode subset into DOM nodes; never inject remote HTML.
     function articleBody(body) {
+        // Steam videos often store their source in attributes, not the tag body.
+        body = body.replace(/\[video\s+([^\]]+)\]([\s\S]*?)\[\/video\]/gi, (all, attrs, inner) => {
+            const source = attrs.match(/(?:mp4|webm|src)\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/i);
+            return source ? `[video]${source[1] || source[2] || source[3]}[/video]` : all;
+        });
         const root = element('div', '', 'news-article-body');
         const stack = [{ tag: '', node: root }];
         const tags = { b: 'strong', i: 'em', u: 'u', s: 's', h1: 'h3', h2: 'h4', h3: 'h5', list: 'ul', olist: 'ol', quote: 'blockquote', code: 'pre', p: 'p' };
@@ -62,7 +67,7 @@
                 parent.append(frame);
             } else if ((match = token.match(/^\[video[^\]]*\]([\s\S]*?)\[\/video\]$/i))) {
                 const src = safeURL(match[1].trim());
-                if (src && /\.mp4(?:\?|$)/i.test(src)) { const video = element('video'); video.src = src; video.controls = true; video.preload = 'none'; parent.append(video); }
+                if (src && /\.(?:mp4|webm)(?:\?|$)/i.test(src)) { const video = element('video'); video.src = src; video.controls = true; video.preload = 'none'; parent.append(video); }
                 else if (src) parent.append(link(src, 'Watch video ↗'));
             } else if ((match = token.match(/^\[url=(.*?)\]$/i))) {
                 const node = link(match[1], ''); parent.append(node); stack.push({ tag: 'url', node });
@@ -91,7 +96,7 @@
         const img = element('img', '', 'news-cover');
         img.src = safeURL(post.cover || '') || firstImage(post.body) || fallback;
         img.alt = ''; img.loading = 'lazy';
-        img.addEventListener('error', () => { if (!img.src.endsWith(fallback)) img.src = fallback; }, { once: true });
+        img.addEventListener('error', () => { const alternate = firstImage(post.body); if (alternate && img.src !== alternate && !img.dataset.retried) { img.dataset.retried = 'true'; img.src = alternate; } else if (!img.src.endsWith(fallback)) img.src = fallback; });
         const body = element('div', '', 'news-card-body');
         const summary = plain(post.body);
         body.append(element('div', `${post.category} · ${date(post)}`, 'news-meta'), element('h3', post.title), element('p', summary.slice(0, 200) + (summary.length > 200 ? '…' : '')));
