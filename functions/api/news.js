@@ -24,7 +24,8 @@ function enrich(event, posts) {
     try { meta = typeof event.jsondata === 'string' ? JSON.parse(event.jsondata) : event.jsondata || {}; } catch {}
     const clan = String(event.clan_steamid || announcement.clanid || '');
     const account = /^\d+$/.test(clan) ? String(BigInt(clan) & 0xffffffffn) : '44830744';
-    const hash = meta.localized_capsule_image?.[0] || meta.localized_title_image?.[0];
+    const artwork = meta.localized_capsule_image;
+    const hash = (Array.isArray(artwork) ? artwork.find(Boolean) : artwork) || meta.localized_title_image?.[0];
     if (account && typeof hash === 'string' && /^[a-f0-9]+\.(jpg|jpeg|png|webp|gif)$/i.test(hash)) {
         post.cover = `https://clan.fastly.steamstatic.com/images/${account}/${hash}`;
     }
@@ -36,7 +37,7 @@ function enrich(event, posts) {
 
 export async function onRequestGet({ request, waitUntil }) {
     const cache = caches.default;
-    const key = new Request(new URL('/api/news?revision=media3', request.url));
+    const key = new Request(new URL('/api/news?revision=media4', request.url));
     const cached = await cache.match(key);
     if (cached) return cached;
     try {
@@ -72,16 +73,26 @@ export async function onRequestGet({ request, waitUntil }) {
                 if (events.length < 50) break;
             }
         } catch (error) { console.warn('Event enrichment unavailable', error.message); }
-        // Retry recent unmatched posts individually, within a bounded request budget.
-        const missing = [...posts.values()].filter(post => !post.enriched).slice(0, 12);
-        for (let i = 0; i < missing.length; i += 4) {
-            await Promise.allSettled(missing.slice(i, i + 4).map(async post => {
-                const data = await getJSON(`https://store.steampowered.com/events/ajaxgetpartnerevent?appid=${APP}&clan_accountid=44830744&announcement_gid=${post.id}&lang_list=0`);
-                for (const event of data.events || (data.event ? [data.event] : [])) enrich(event, posts);
-            }));
+        // Fetch missing artwork by announcement ID in batches, not event ID.
+        const missing = [...posts.values()].filter(post => !post.cover);
+        const diagnostics = [];
+        for (let i = 0; i < Math.min(missing.length, 1000); i += 40) {
+            const batch = missing.slice(i, i + 40);
+            const params = new URLSearchParams({
+                announcement_gids: batch.map(post => post.id).join(','),
+                lang_list: 'english'
+            });
+            try {
+                const data = await getJSON(`https://store.steampowered.com/events/ajaxgetbatchedpartnerevent/?${params}`);
+                const events = Array.isArray(data.events) ? data.events : [];
+                for (const event of events) enrich(event, posts);
+                diagnostics.push({ requested: batch.length, returned: events.length });
+            } catch (error) {
+                diagnostics.push({ requested: batch.length, error: error.message });
+            }
         }
         const media = { enriched: [...posts.values()].filter(p => p.enriched).length, covers: [...posts.values()].filter(p => p.cover).length };
-        const response = Response.json({ posts: [...posts.values()], complete, media }, { headers: { 'Cache-Control': 'public, max-age=600' } });
+        const response = Response.json({ posts: [...posts.values()], complete, media, diagnostics }, { headers: { 'Cache-Control': 'public, max-age=600' } });
         waitUntil(cache.put(key, response.clone()).catch(() => {}));
         return response;
     } catch (error) {
