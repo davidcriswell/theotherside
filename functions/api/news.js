@@ -23,12 +23,12 @@ function enrich(event, posts) {
     let meta = {};
     try { meta = typeof event.jsondata === 'string' ? JSON.parse(event.jsondata) : event.jsondata || {}; } catch {}
     const clan = String(event.clan_steamid || announcement.clanid || '');
-    const account = /^\d+$/.test(clan) ? String(BigInt(clan) & 0xffffffffn) : '';
+    const account = /^\d+$/.test(clan) ? String(BigInt(clan) & 0xffffffffn) : '44830744';
     const hash = meta.localized_capsule_image?.[0] || meta.localized_title_image?.[0];
     if (account && typeof hash === 'string' && /^[a-f0-9]+\.(jpg|jpeg|png|webp|gif)$/i.test(hash)) {
         post.cover = `https://clan.fastly.steamstatic.com/images/${account}/${hash}`;
     }
-    if (typeof announcement.body === 'string' && announcement.body.trim()) post.body = announcement.body;
+    if (typeof announcement.body === 'string' && announcement.body.trim() && !post.body.includes('[img') && !post.body.includes('[video')) post.body = announcement.body;
     post.clan = account;
     post.enriched = true;
     post.category = category(post.title, event.event_type);
@@ -36,7 +36,7 @@ function enrich(event, posts) {
 
 export async function onRequestGet({ request, waitUntil }) {
     const cache = caches.default;
-    const key = new Request(new URL('/api/news?revision=media2', request.url));
+    const key = new Request(new URL('/api/news?revision=media3', request.url));
     const cached = await cache.match(key);
     if (cached) return cached;
     try {
@@ -65,7 +65,7 @@ export async function onRequestGet({ request, waitUntil }) {
         // Never let an unavailable event endpoint break the news feed.
         try {
             for (let offset = 0; offset < 500; offset += 50) {
-                const data = await getJSON(`${EVENTS}?appid=${APP}&offset=${offset}&count=50&l=english`);
+                const data = await getJSON(`${EVENTS}?appid=${APP}&clan_accountid=44830744&offset=${offset}&count=50&l=english&lang_list=0`);
                 const events = data.events;
                 if (!Array.isArray(events) || !events.length) break;
                 for (const event of events) enrich(event, posts);
@@ -76,8 +76,8 @@ export async function onRequestGet({ request, waitUntil }) {
         const missing = [...posts.values()].filter(post => !post.enriched).slice(0, 12);
         for (let i = 0; i < missing.length; i += 4) {
             await Promise.allSettled(missing.slice(i, i + 4).map(async post => {
-                const data = await getJSON(`https://store.steampowered.com/events/ajaxgetpartnerevent?appid=${APP}&announcement_gid=${post.id}&lang_list=english`);
-                if (data.event) enrich(data.event, posts);
+                const data = await getJSON(`https://store.steampowered.com/events/ajaxgetpartnerevent?appid=${APP}&clan_accountid=44830744&announcement_gid=${post.id}&lang_list=0`);
+                for (const event of data.events || (data.event ? [data.event] : [])) enrich(event, posts);
             }));
         }
         const media = { enriched: [...posts.values()].filter(p => p.enriched).length, covers: [...posts.values()].filter(p => p.cover).length };

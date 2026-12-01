@@ -4,7 +4,6 @@
     if (!grid) return;
     const status = document.querySelector('#news-status');
     const archive = grid.dataset.mode === 'archive';
-    const fallback = 'assets/2764750_55.jpg';
     const steam = 'https://store.steampowered.com/news/app/2764750';
     const categories = ['All Updates', 'Development', 'Patch Notes', 'Events', 'Announcements'];
     let posts = [], selected = categories[0], limit = 12, complete = false;
@@ -28,9 +27,15 @@
     function plain(body) {
         return body.replace(/\[img[^\]]*\][\s\S]*?\[\/img\]/gi, ' ').replace(/\[[^\]]+\]/g, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     }
+    function imageSource(token) {
+        const match = token.match(/^\[img([^\]]*)\]([\s\S]*?)\[\/img\]$/i);
+        if (!match) return null;
+        const attr = match[1].match(/\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s]+))/i);
+        return safeURL((attr ? attr[1] || attr[2] || attr[3] : match[2]).trim());
+    }
     function firstImage(body) {
-        const match = body.match(/\[img[^\]]*\]([^[]+)\[\/img\]/i);
-        return match ? safeURL(match[1].trim()) : null;
+        const images = body.match(/\[img[^\]]*\][\s\S]*?\[\/img\]/gi) || [];
+        return images.map(imageSource).find(url => url && !url.includes('c1a8e27c3ad9b0c035bfc66b7ff033e41768f649')) || null;
     }
     function date(post) {
         return new Date(post.date * 1000).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -57,7 +62,7 @@
             const parent = stack[stack.length - 1].node;
             let match;
             if ((match = token.match(/^\[img[^\]]*\]([\s\S]*?)\[\/img\]$/i))) {
-                const src = safeURL(match[1].trim());
+                const src = imageSource(token);
                 if (src) { const img = element('img'); img.src = src; img.alt = 'Announcement image'; img.loading = 'lazy'; parent.append(img); }
             } else if ((match = token.match(/^\[previewyoutube=([\w-]{11})(?:;[^\]]*)?\]/i)) || (match = token.match(/^\[youtube\]([\w-]{11})\[\/youtube\]$/i))) {
                 const id = match[1];
@@ -70,7 +75,7 @@
                 if (src && /\.(?:mp4|webm)(?:\?|$)/i.test(src)) { const video = element('video'); video.src = src; video.controls = true; video.preload = 'none'; parent.append(video); }
                 else if (src) parent.append(link(src, 'Watch video ↗'));
             } else if ((match = token.match(/^\[url=(.*?)\]$/i))) {
-                const node = link(match[1], ''); parent.append(node); stack.push({ tag: 'url', node });
+                const node = link(match[1].replace(/^['"]|['"]$/g, ''), ''); parent.append(node); stack.push({ tag: 'url', node });
             } else if ((match = token.match(/^\[\/(\w+)\]$/))) {
                 const index = stack.map(item => item.tag).lastIndexOf(match[1].toLowerCase());
                 if (index > 0) stack.length = index;
@@ -94,9 +99,11 @@
     function card(post) {
         const node = element('article', '', 'news-card');
         const img = element('img', '', 'news-cover');
-        img.src = safeURL(post.cover || '') || firstImage(post.body) || fallback;
+        const cover = safeURL(post.cover || '') || firstImage(post.body);
+        if (cover) img.src = cover;
+        else img.hidden = true;
         img.alt = ''; img.loading = 'lazy';
-        img.addEventListener('error', () => { const alternate = firstImage(post.body); if (alternate && img.src !== alternate && !img.dataset.retried) { img.dataset.retried = 'true'; img.src = alternate; } else if (!img.src.endsWith(fallback)) img.src = fallback; });
+        img.addEventListener('error', () => { const alternate = firstImage(post.body); if (alternate && img.src !== alternate && !img.dataset.retried) { img.dataset.retried = 'true'; img.src = alternate; } else img.hidden = true; });
         const body = element('div', '', 'news-card-body');
         const summary = plain(post.body);
         body.append(element('div', `${post.category} · ${date(post)}`, 'news-meta'), element('h3', post.title), element('p', summary.slice(0, 200) + (summary.length > 200 ? '…' : '')));
