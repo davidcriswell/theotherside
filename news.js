@@ -1,16 +1,16 @@
 /* Steam news cards, archive search and safe multimedia rendering. */
 (() => {
     const grid = document.querySelector('#news-grid');
-    if (!grid) return;
+    const article = document.querySelector('#article-content');
+    if (!grid && !article) return;
     const status = document.querySelector('#news-status');
-    const archive = grid.dataset.mode === 'archive';
+    const archive = grid?.dataset.mode === 'archive';
     const steam = 'https://store.steampowered.com/news/app/2764750';
     const categories = ['All Updates', 'Development', 'Patch Notes', 'Events', 'Announcements'];
     let posts = [], selected = categories[0], limit = 12, complete = false;
     const search = document.querySelector('#news-search');
     const sort = document.querySelector('#news-sort');
     const more = document.querySelector('#news-more');
-    const dialog = document.querySelector('#news-article');
 
     function element(tag, text, className) {
         const node = document.createElement(tag);
@@ -90,12 +90,76 @@
         }
         return root;
     }
-    function openArticle(post) {
-        const content = document.querySelector('#article-content');
-        const heading = element('h2', post.title); heading.id = 'article-title';
-        content.replaceChildren(element('p', `${post.category} · ${date(post)}`, 'news-meta'), heading, articleBody(post.body), link(post.url, 'Read original on Steam ↗'));
-        dialog.showModal(); dialog.scrollTop = 0;
+    // Build readable URLs from titles. Older posts retain priority on collisions.
+    function assignSlugs(items) {
+        const used = new Set();
+        const ordered = [...items].sort((a, b) => a.date - b.date || String(a.id).localeCompare(String(b.id)));
+
+        for (const post of ordered) {
+            const base = post.title.normalize('NFKD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .toLowerCase()
+                .replace(/&/g, ' and ')
+                .replace(/['’]/g, '')
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .slice(0, 140)
+                .replace(/-+$/g, '') || 'steam-update';
+            const day = new Date(post.date * 1000).toISOString().slice(0, 10);
+            let slug = base;
+            let count = 2;
+
+            if (used.has(slug)) {
+                slug = `${base}-${day}`;
+            }
+            while (used.has(slug)) {
+                slug = `${base}-${day}-${count++}`;
+            }
+            used.add(slug);
+            post.slug = slug;
+        }
     }
+
+    function articleURL(post) {
+        return `/news/${post.slug}`;
+    }
+
+    // Render the full announcement on its own page, using the existing safe parser.
+    function showArticle(post) {
+        const message = document.querySelector('#article-status');
+        const share = document.querySelector('#article-share');
+        const heading = element('h1', post.title);
+        const cover = safeURL(post.cover || '') || firstImage(post.body);
+        const nodes = [element('p', `${post.category} · ${date(post)}`, 'news-meta'), heading];
+
+        if (cover) {
+            const image = element('img', '', 'article-hero');
+            image.src = cover;
+            image.alt = '';
+            image.addEventListener('error', () => { image.hidden = true; });
+            nodes.push(image);
+        }
+
+        nodes.push(articleBody(post.body), link(post.url, 'Read original on Steam ↗'));
+        article.replaceChildren(...nodes);
+        document.title = `${post.title} | The Other Side`;
+        document.querySelector('meta[name="description"]').content = plain(post.body).slice(0, 160);
+        const canonical = element('link');
+        canonical.rel = 'canonical';
+        canonical.href = new URL(articleURL(post), location.origin).href;
+        document.head.append(canonical);
+        message.textContent = '';
+        share.hidden = false;
+        share.addEventListener('click', async () => {
+            try {
+                await navigator.clipboard.writeText(canonical.href);
+                message.textContent = 'Link copied!';
+            } catch {
+                message.textContent = 'Copy the article URL from your browser address bar.';
+            }
+        });
+    }
+
     function card(post) {
         const node = element('article', '', 'news-card');
         const img = element('img', '', 'news-cover');
@@ -107,8 +171,9 @@
         const body = element('div', '', 'news-card-body');
         const summary = plain(post.body);
         body.append(element('div', `${post.category} · ${date(post)}`, 'news-meta'), element('h3', post.title), element('p', summary.slice(0, 200) + (summary.length > 200 ? '…' : '')));
-        if (archive) { const button = element('button', 'READ FULL UPDATE →', 'btn secondary'); button.type = 'button'; button.onclick = () => openArticle(post); body.append(button); }
-        else { const a = element('a', 'READ FULL UPDATE →', 'btn secondary'); a.href = `news.html?post=${encodeURIComponent(post.id)}`; body.append(a); }
+        const a = element('a', 'READ FULL UPDATE →', 'btn secondary');
+        a.href = articleURL(post);
+        body.append(a);
         node.append(img, body); return node;
     }
     function render() {
@@ -134,23 +199,39 @@
         sort.onchange = () => { limit = 12; render(); };
         document.querySelector('#news-reset').onclick = () => { search.value = ''; sort.value = 'new'; selectCategory(categories[0]); };
         more.onclick = () => { limit += 12; render(); };
-        document.querySelector('#article-close').onclick = () => dialog.close();
-        dialog.addEventListener('close', () => document.querySelector('#article-content').replaceChildren());
     }
     fetch('/api/news').then(response => {
         if (!response.ok) throw new Error('News unavailable');
         return response.json();
     }).then(data => {
         if (!Array.isArray(data.posts)) throw new Error('Invalid news response');
-        posts = data.posts; complete = data.complete;
-        if (archive) document.querySelector('#news-controls').hidden = false;
-        render();
+        posts = data.posts;
+        complete = data.complete;
+        assignSlugs(posts);
+
+        if (article) {
+            const slug = location.pathname.replace(/^\/news\//, '').replace(/\/$/, '');
+            const post = posts.find(item => item.slug === slug);
+            if (post) {
+                showArticle(post);
+            } else {
+                document.querySelector('#article-status').textContent = 'This update could not be found in the available archive.';
+            }
+            return;
+        }
+
         if (archive) {
             const id = new URLSearchParams(location.search).get('post');
             const post = posts.find(item => item.id === id);
-            if (post) openArticle(post);
+            if (post) {
+                location.replace(articleURL(post));
+                return;
+            }
+            document.querySelector('#news-controls').hidden = false;
         }
+        render();
     }).catch(() => {
-        status.replaceChildren(document.createTextNode('News is temporarily unavailable. '), link(steam, 'Read updates on Steam ↗'));
+        const message = article ? document.querySelector('#article-status') : status;
+        message.replaceChildren(document.createTextNode('News is temporarily unavailable. '), link(steam, 'Read updates on Steam ↗'));
     });
 })();

@@ -59,7 +59,7 @@
 .news-controls input,
 .news-controls select,
 .news-controls button,
-.news-dialog button {
+#article-share {
     font: inherit;
     color: var(--text);
     background: var(--panel);
@@ -181,52 +181,49 @@
 
 
 /* ========================================
-   ARTICLE DIALOG / MODAL
+   DEDICATED ARTICLE PAGE
 ======================================== */
 
-.news-dialog {
-    width: min(900px, 94vw);
-    max-height: 90vh;
-    overflow: auto;
-    color: var(--text);
+.article-page {
+    max-width: 1000px;
+    margin-inline: auto;
     background: var(--panel);
-    border: 1px solid var(--blue);
-    padding: clamp(16px, 4vw, 36px);
-}
-
-.news-dialog::backdrop {
-    background: #000c;
-}
-
-.news-dialog h2 {
-    letter-spacing: normal;
+    border: 1px solid #347b9a;
+    padding: clamp(18px, 4vw, 48px);
     overflow-wrap: anywhere;
 }
 
-
-/* ========================================
-   STICKY ARTICLE CLOSE BUTTON
-======================================== */
-
-.news-dialog-bar {
+.article-toolbar {
     display: flex;
-    justify-content: flex-end;
-    position: sticky;
-    top: 0;
-    z-index: 100;
-    background: transparent;
-    padding: 10px 0;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-bottom: 24px;
 }
 
-#article-close {
+#article-share {
     cursor: pointer;
-    transition: color 0.2s ease,
-                border-color 0.2s ease;
 }
 
-#article-close:hover {
-    border-color: var(--blue);
-    color: var(--blue);
+#article-status:empty {
+    display: none;
+}
+
+.article-page h1 {
+    font: 700 clamp(28px, 4vw, 52px)/1.2 OldNewspaperTypes, Georgia, serif;
+    margin: 12px 0 24px;
+}
+
+.article-hero {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: 0 0 28px;
+}
+
+.article-page [hidden] {
+    display: none !important;
 }
 
 
